@@ -2,6 +2,8 @@
 
 Petit outil en Python qui calcule les moyennes, les mentions et le classement d'une promotion à partir d'un fichier CSV.
 
+Site du projet : <https://gestion-notes-groupe4.github.io/gestion-notes/>
+
 C'est le dépôt de départ du TP final du cours « Versionning avec Git et GitHub » (Bachelor 3, KEYCE). Le code est volontairement simple : ce qui compte dans ce TP, c'est la façon dont votre équipe le fait évoluer avec Git et GitHub.
 
 ## Installation
