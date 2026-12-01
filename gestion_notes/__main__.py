@@ -14,6 +14,8 @@ def main(argv=None):
     parser.add_argument("fichier", help="fichier CSV de notes (nom;note1;note2;...)")
     parser.add_argument("--export", metavar="FICHIER", help="exporter le classement en CSV")
     parser.add_argument("--json", metavar="FICHIER", help="exporter le classement en JSON")
+    parser.add_argument("--tri", choices=["moyenne", "nom"], default="moyenne",
+                        help="ordre d'affichage : par moyenne (défaut) ou par nom")
     args = parser.parse_args(argv)
 
     etudiants = lire_csv(args.fichier)
@@ -22,7 +24,8 @@ def main(argv=None):
         del etudiants[nom]
 
     lignes = classer(etudiants)
-    for rang, nom, moy in lignes:
+    affichage = sorted(lignes, key=lambda ligne: ligne[1]) if args.tri == "nom" else lignes
+    for rang, nom, moy in affichage:
         print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {mention(moy)}")
 
     if lignes:
