@@ -9,3 +9,4 @@ Complétez une ligne par membre. Le login GitHub doit être celui qui apparaît 
 | MANG Michelle Maeva | mincrous | IABD | CI |
 | Leonel | leonelharrol-eng | IABD | mettre en place le dépôt et piloter le projet |
 | Nkou BALBINE rachel | rachel1546 | IABD | qualité et incidents |
+| Gaoum | guerar25 | IABD | release et site |
