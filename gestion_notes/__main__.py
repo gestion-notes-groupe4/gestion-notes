@@ -4,7 +4,7 @@ import argparse
 from .classement import classer
 from .export import exporter_csv
 from .lecture import lire_csv
-from .notes import mention
+from .notes import admis, mention
 
 
 def main(argv=None):
@@ -15,7 +15,8 @@ def main(argv=None):
 
     lignes = classer(lire_csv(args.fichier))
     for rang, nom, moy in lignes:
-        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {mention(moy)}")
+        verdict = "Admis" if admis(moy) else "Ajourné"
+        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {mention(moy)}  {verdict}")
     if args.export:
         exporter_csv(lignes, args.export)
         print(f"Classement exporté dans {args.export}")
