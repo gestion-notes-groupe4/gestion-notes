@@ -46,10 +46,10 @@ jobs:
             -H "Content-Type: application/json" \
             -d @requete.json)
           echo "Code HTTP du service : $code"
+          echo "Début de la réponse :"
+          head -c 400 reponse.json
+          echo
           if [ "$code" != "200" ]; then
-            echo "Réponse du service (début) :"
-            head -c 500 reponse.json
-            echo
             exit 1
           fi
           jq -r '.choices[0].message.content' reponse.json > avis.md
