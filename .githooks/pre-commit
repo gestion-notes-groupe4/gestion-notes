@@ -1,0 +1,43 @@
+#!/bin/sh
+# Hook pre-commit : refuse un fichier .env, une clé privée ou un fichier de plus de 5 Mo.
+# Activation (une fois par clone) : git config core.hooksPath .githooks
+# Seuls les fichiers ajoutés ou modifiés dans ce commit (l'index) sont examinés.
+
+LIMITE=5242880   # 5 Mo en octets
+
+# Le motif d'une clé privée est coupé en deux pour que ce fichier ne se bloque pas lui-même.
+DEBUT="-----BEGIN"
+FIN="PRIVATE KEY-----"
+
+refuser() {
+    echo "pre-commit : $1 refusé : $2" >&2
+}
+
+git -c core.quotepath=off diff --cached --name-only --diff-filter=ACM | {
+    erreur=0
+    while IFS= read -r fichier; do
+        nom=$(basename "$fichier")
+
+        case "$nom" in
+            .env.example) ;;
+            .env|.env.*)
+                refuser "$fichier" "fichier d'environnement, il peut contenir des secrets"
+                erreur=1 ;;
+            id_rsa|id_dsa|id_ecdsa|id_ed25519|*.pem|*.key|*.p12|*.pfx)
+                refuser "$fichier" "nom typique d'une clé ou d'un certificat privé"
+                erreur=1 ;;
+        esac
+
+        if git show ":$fichier" 2>/dev/null | grep -q -e "$DEBUT.*$FIN"; then
+            refuser "$fichier" "contient une clé privée"
+            erreur=1
+        fi
+
+        taille=$(git cat-file -s ":$fichier" 2>/dev/null || echo 0)
+        if [ "$taille" -gt "$LIMITE" ]; then
+            refuser "$fichier" "$(( (taille + 1048575) / 1048576 )) Mo, la limite est de 5 Mo"
+            erreur=1
+        fi
+    done
+    exit $erreur
+} || exit 1
