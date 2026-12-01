@@ -5,3 +5,4 @@ Complétez une ligne par membre. Le login GitHub doit être celui qui apparaît 
 | Nom et prénom | Login GitHub | Spécialité | Rôle principal dans le projet |
 |---|---|---|---|
 | CEHNOASSI IVAN RAOUL | leprogrammeur-max | IABD | Fichiers d'organisation (CONTRIBUTING, CODEOWNERS, modèles, Dependabot) et moyenne pondérée |
+| Issa etoke | issaetoke797 | IABD | Wiki, README (installation multi-OS, exemple de sortie, lien du site) et statistiques de la promotion |
