@@ -6,3 +6,4 @@ Complétez une ligne par membre. Le login GitHub doit être celui qui apparaît 
 |---|---|---|---|
 | CEHNOASSI IVAN RAOUL | leprogrammeur-max | IABD | Fichiers d'organisation (CONTRIBUTING, CODEOWNERS, modèles, Dependabot) et moyenne pondérée |
 | Issa etoke | issaetoke797 | IABD | Wiki, README (installation multi-OS, exemple de sortie, lien du site) et statistiques de la promotion |
+| MANG Michelle Maeva | mincrous | IABD | CI |
