@@ -8,3 +8,4 @@ Complétez une ligne par membre. Le login GitHub doit être celui qui apparaît 
 | Issa etoke | issaetoke797 | IABD | Wiki, README (installation multi-OS, exemple de sortie, lien du site) et statistiques de la promotion |
 | MANG Michelle Maeva | mincrous | IABD | CI |
 | Leonel | leonelharrol-eng | IABD | mettre en place le dépôt et piloter le projet |
+| Nkou BALBINE rachel | rachel1546 | IABD | qualité et incidents |
