@@ -1,0 +1,4 @@
+# Les hooks Git sont des scripts shell : ils doivent rester en fins de ligne Unix (LF),
+# même sous Windows, sinon Git affiche « /bin/sh^M: bad interpreter ».
+.githooks/* text eol=lf
+*.sh text eol=lf

@@ -17,3 +17,7 @@ Thumbs.db
 
 # Secrets
 .env
+
+# Paquets construits par python -m build
+build/
+dist/
