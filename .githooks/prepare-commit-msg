@@ -1,0 +1,23 @@
+#!/bin/sh
+# Hook prepare-commit-msg : pré-remplit le message avec une suggestion d'un modèle local (Ollama).
+# La suggestion n'est qu'un brouillon : le hook commit-msg la vérifie comme n'importe quel message.
+# Désactiver : IA_COMMIT=0 git commit   (ou -m, qui court-circuite ce hook)
+
+# Deuxième argument présent = message déjà fourni (-m, merge, squash, amend...) : on ne touche à rien.
+[ -n "$2" ] && exit 0
+[ "$IA_COMMIT" = "0" ] && exit 0
+
+racine=$(cd "$(dirname "$0")/.." && pwd)
+
+for py in python3 python "py -3"; do
+    if $py -c "import sys" >/dev/null 2>&1; then
+        suggestion=$(git diff --cached --no-color | $py "$racine/outils/suggerer_message.py")
+        if [ -n "$suggestion" ]; then
+            tmp=$(mktemp)
+            { echo "$suggestion"; cat "$1"; } > "$tmp" && cat "$tmp" > "$1"
+            rm -f "$tmp"
+        fi
+        exit 0
+    fi
+done
+exit 0
