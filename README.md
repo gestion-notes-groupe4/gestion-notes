@@ -47,12 +47,12 @@ python -m gestion_notes donnees/exemple.csv --json classement.json
 Exemple de sortie :
 
 ```text
-  1  Carine        17.00  Très bien  Admis
-  2  Emmanuel      15.00  Bien  Admis
+  1  Carine        17.00  Très bien   Admis
+  2  Emmanuel      15.00  Bien        Admis
   3  Abena         13.00  Assez bien  Admis
   4  Bella         13.00  Assez bien  Admis
-  5  Fanta         11.00  Passable  Admis
-  6  Daouda         9.33  —  Ajourné
+  5  Fanta         11.00  Passable    Admis
+  6  Daouda         9.33  —           Ajourné
 
 Statistiques de la promotion :
   Moyenne          : 13.05
