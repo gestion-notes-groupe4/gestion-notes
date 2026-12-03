@@ -1,0 +1,271 @@
+name: Résolution de conflits (IA)
+
+# Propose une résolution des conflits d'une PR avec le modèle local (Ollama, dans le runner).
+# Déclenchement volontaire seulement : à la main (onglet Actions, numéro de PR) ou par un
+# commentaire « /resoudre » d'un membre sur la PR. L'IA propose, les tests vérifient,
+# l'humain décide : au mieux, le résultat est une PR EN BROUILLON vers la branche de la PR.
+# Jamais de push sur la branche de la PR, jamais de fusion, jamais de force-push.
+#
+# Deux jobs : « essayer » exécute le code de la PR (tests) avec un jeton en lecture seule ;
+# « publier » a les droits d'écriture mais n'exécute aucun code de la PR (seulement git et gh).
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Numéro de la pull request en conflit
+        required: true
+        type: number
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  essayer:
+    name: Fusion d'essai et proposition
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       startsWith(github.event.comment.body, '/resoudre') &&
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+                github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Au niveau du job : un commentaire ordinaire (job ignoré) n'annule pas une demande en attente.
+    concurrency:
+      group: resolution-conflits-${{ inputs.pr || github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      statut: ${{ steps.bilan.outputs.statut }}
+      tete: ${{ steps.pr.outputs.tete }}
+      cible: ${{ steps.pr.outputs.cible }}
+      sha: ${{ steps.pr.outputs.sha }}
+    env:
+      PR_NUMBER: ${{ inputs.pr || github.event.issue.number }}
+    steps:
+      - name: Lire la pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh pr view "$PR_NUMBER" --json headRefName,baseRefName,headRefOid,isCrossRepository,state > pr.json
+          if [ "$(jq -r .isCrossRepository pr.json)" != "false" ]; then
+            echo "::error::La branche de la PR vient d'un fork : non traitée."
+            exit 1
+          fi
+          if [ "$(jq -r .state pr.json)" != "OPEN" ]; then
+            echo "::error::La PR n'est pas ouverte."
+            exit 1
+          fi
+          {
+            echo "tete=$(jq -r .headRefName pr.json)"
+            echo "cible=$(jq -r .baseRefName pr.json)"
+            echo "sha=$(jq -r .headRefOid pr.json)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Les outils (script, action Ollama) viennent de la branche par défaut, jamais de la PR.
+      - name: Récupérer les outils
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Récupérer la branche de la PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fusion d'essai de la branche cible
+        id: fusion
+        working-directory: pr
+        env:
+          TETE: ${{ steps.pr.outputs.tete }}
+          CIBLE: ${{ steps.pr.outputs.cible }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config merge.conflictStyle zdiff3
+          git switch -c essai
+          if git merge --no-ff --no-commit "origin/$CIBLE"; then
+            echo "conflit=non" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > ../conflits.txt
+            echo "conflit=oui" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Installer et démarrer le modèle local
+        if: steps.fusion.outputs.conflit == 'oui'
+        uses: ./.github/actions/ollama
+
+      - name: Proposer une résolution
+        id: ia
+        if: steps.fusion.outputs.conflit == 'oui'
+        working-directory: pr
+        run: |
+          if python3 ../outils/resoudre_conflit.py --ci --rapport ../rapport.md; then
+            echo "resolu=oui" >> "$GITHUB_OUTPUT"
+          else
+            echo "resolu=non" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Installer Python
+        if: steps.ia.outputs.resolu == 'oui'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Tests et style sur le résultat
+        id: tests
+        if: steps.ia.outputs.resolu == 'oui'
+        working-directory: pr
+        run: |
+          python -m pip install --upgrade pip > /dev/null
+          pip install -e ".[dev]" > /dev/null
+          ok=oui
+          pytest -q > ../pytest.txt 2>&1 || ok=non
+          ruff check . > ../ruff.txt 2>&1 || ok=non
+          {
+            echo "### Tests et style sur le résultat"
+            echo
+            echo '```'
+            tail -n 30 ../pytest.txt
+            tail -n 30 ../ruff.txt
+            echo '```'
+          } >> ../rapport.md
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+
+      - name: Commit de fusion sur une branche d'essai
+        if: steps.tests.outputs.ok == 'oui'
+        working-directory: pr
+        env:
+          TETE: ${{ steps.pr.outputs.tete }}
+          CIBLE: ${{ steps.pr.outputs.cible }}
+        run: |
+          xargs -a ../conflits.txt -d '\n' git add --
+          test -z "$(git diff --name-only --diff-filter=U)"
+          git commit -q -m "Merge branch '$CIBLE' into $TETE"
+          git bundle create ../resolution.bundle essai "^origin/$CIBLE" "^HEAD^1"
+
+      - name: Bilan
+        id: bilan
+        if: always()
+        env:
+          CONFLIT: ${{ steps.fusion.outputs.conflit }}
+          RESOLU: ${{ steps.ia.outputs.resolu }}
+          TESTS: ${{ steps.tests.outputs.ok }}
+        run: |
+          if [ "$CONFLIT" = "non" ]; then
+            statut=sans-conflit
+            echo "Aucun conflit : la branche cible fusionne sans difficulté." > rapport.md
+          elif [ -f resolution.bundle ]; then
+            statut=pret
+          elif [ "$CONFLIT" = "oui" ]; then
+            statut=echec
+            [ "$RESOLU" = "oui" ] && [ "$TESTS" != "oui" ] && \
+              printf '\n❌ Les tests ou ruff échouent sur la résolution proposée.\n' >> rapport.md
+          else
+            statut=erreur
+            echo "La fusion d'essai n'a pas pu être lancée (voir le journal du workflow)." > rapport.md
+          fi
+          echo "statut=$statut" >> "$GITHUB_OUTPUT"
+
+      - name: Conserver le rapport et la proposition
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: resolution
+          path: |
+            rapport.md
+            resolution.bundle
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publier:
+    name: PR brouillon ou commentaire
+    needs: essayer
+    if: always() && needs.essayer.result != 'skipped' && needs.essayer.outputs.statut != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: resolution-conflits-publier-${{ inputs.pr || github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ inputs.pr || github.event.issue.number }}
+      STATUT: ${{ needs.essayer.outputs.statut }}
+      TETE: ${{ needs.essayer.outputs.tete }}
+      CIBLE: ${{ needs.essayer.outputs.cible }}
+      SHA: ${{ needs.essayer.outputs.sha }}
+    steps:
+      - name: Récupérer le dépôt (aucun code de la PR n'est exécuté ici)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Récupérer le rapport et la proposition
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: resolution
+          path: ${{ runner.temp }}/resolution
+
+      - name: Publier une PR brouillon (si tout est vérifié)
+        id: publier
+        if: needs.essayer.outputs.statut == 'pret'
+        run: |
+          dossier="$RUNNER_TEMP/resolution"
+          branche="resolution/pr-$PR_NUMBER"
+          if git ls-remote --exit-code origin "refs/heads/$branche" > /dev/null; then
+            echo "message=La branche \`$branche\` existe déjà : relisez ou supprimez-la avant de relancer." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git bundle verify "$dossier/resolution.bundle"
+          git fetch "$dossier/resolution.bundle" "essai:refs/heads/$branche"
+          # Le commit doit être une fusion de la tête lue au départ et de la branche cible.
+          test "$(git rev-parse "$branche^1")" = "$SHA"
+          git merge-base --is-ancestor "$branche^2" "origin/$CIBLE"
+          test "$(git log -1 --format=%s "$branche")" = "Merge branch '$CIBLE' into $TETE"
+          git push origin "refs/heads/$branche"
+          {
+            echo "Résolution proposée par le modèle local pour la PR #$PR_NUMBER."
+            echo
+            echo "⚠️ **Relecture humaine obligatoire** : ne fusionnez qu'après avoir relu"
+            echo "chaque zone. Les tests et ruff passent, mais ils ne voient pas tout"
+            echo "(conflits sémantiques, intention d'un côté perdue)."
+            echo
+            cat "$dossier/rapport.md"
+          } > corps.md
+          titre="chore(conflits): résolution proposée pour la PR #$PR_NUMBER"
+          if url=$(gh pr create --draft --base "$TETE" --head "$branche"                      --title "$titre" --body-file corps.md); then
+            echo "message=Résolution proposée en PR brouillon : $url (relecture humaine obligatoire)." >> "$GITHUB_OUTPUT"
+          else
+            echo "message=Résolution poussée sur la branche \`$branche\`, mais la PR brouillon n'a pas pu être créée (réglage « Allow GitHub Actions to create pull requests » ?) : créez-la à la main vers \`$TETE\`, relecture humaine obligatoire." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commenter la PR d'origine
+        if: always()
+        env:
+          MESSAGE: ${{ steps.publier.outputs.message }}
+        run: |
+          {
+            echo "<!-- resolution-conflits -->"
+            if [ -n "$MESSAGE" ]; then
+              echo "$MESSAGE"
+            else
+              echo "Analyse seulement (statut : $STATUT) : aucune branche n'a été créée."
+              echo
+              cat "$RUNNER_TEMP/resolution/rapport.md" 2>/dev/null || echo "Rapport indisponible."
+            fi
+            echo
+            echo "_L'IA propose, les tests vérifient, l'humain décide._"
+          } > commentaire.md
+          gh pr comment "$PR_NUMBER" --body-file commentaire.md
