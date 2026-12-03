@@ -7,9 +7,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "outils"))
 from notes_release import (  # noqa: E402
     classer,
     construire_prompt,
+    main,
     probleme_introduction,
     pull_requests,
     rendre,
+    rendre_introduction,
 )
 
 SUJETS = [
@@ -103,3 +105,16 @@ def test_rendu_avec_introduction_marquee():
     assert "rédigée par un modèle local" in texte
     assert "relue par l'équipe" in texte
     assert "depuis le début du projet" in texte
+
+
+def test_bloc_introduction_seul():
+    bloc = rendre_introduction("  Le tri par nom arrive.  ")
+    assert bloc.startswith("### Ce que change cette version pour l'utilisateur\n\n")
+    assert "\nLe tri par nom arrive.\n" in bloc
+    assert bloc.endswith("relue par l'équipe._\n")
+
+
+def test_introduction_seule_sans_ia_ne_produit_rien(capsysbinary):
+    # Intervalle vide (HEAD..HEAD) : fonctionne aussi dans un clone superficiel.
+    assert main(["--tag", "HEAD", "--precedent", "HEAD", "--sans-ia", "--introduction-seule"]) == 0
+    assert capsysbinary.readouterr().out == b""

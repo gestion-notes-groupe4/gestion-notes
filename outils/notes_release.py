@@ -11,6 +11,9 @@ Deux parties, de fiabilité différente, et présentées comme telles :
    le modèle est absent, les notes sont publiées sans introduction.
 
 Usage : python outils/notes_release.py --tag v1.1.0 [--precedent v1.0.0] [--sans-ia]
+        python outils/notes_release.py --tag v1.1.0 --introduction-seule
+La CI publie d'abord la release avec --sans-ia (rapide, sans modèle), puis un autre job
+rédige l'introduction avec --introduction-seule et la place en tête des notes publiées.
 """
 import argparse
 import json
@@ -177,17 +180,19 @@ def demander_introduction(rangement):
     return resultat.get("introduction")
 
 
+def rendre_introduction(introduction):
+    """Bloc Markdown de l'introduction, marquée comme rédigée par le modèle."""
+    return (
+        "### Ce que change cette version pour l'utilisateur\n\n"
+        f"{introduction.strip()}\n\n"
+        f"_Introduction rédigée par un modèle local ({MODELE}), relue par l'équipe._\n"
+    )
+
+
 def rendre(tag, precedent, rangement, prs, introduction=None):
     lignes = []
     if introduction:
-        lignes += [
-            "### Ce que change cette version pour l'utilisateur",
-            "",
-            introduction.strip(),
-            "",
-            f"_Introduction rédigée par un modèle local ({MODELE}), relue par l'équipe._",
-            "",
-        ]
+        lignes += [rendre_introduction(introduction)]
     if not rangement:
         lignes += ["_Aucun commit dans cet intervalle._", ""]
     for titre, sujets in rangement.items():
@@ -211,6 +216,10 @@ def main(argv=None):
     parser.add_argument("--tag", required=True, help="tag (ou référence) de la nouvelle version")
     parser.add_argument("--precedent", help="tag précédent (par défaut : trouvé par git describe)")
     parser.add_argument("--sans-ia", action="store_true", help="ne pas appeler le modèle")
+    parser.add_argument(
+        "--introduction-seule", action="store_true",
+        help="n'écrire que l'introduction acceptée (rien si elle est rejetée ou absente)",
+    )
     args = parser.parse_args(argv)
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
@@ -234,7 +243,10 @@ def main(argv=None):
             else:
                 introduction = proposee
 
-    texte = rendre(args.tag, precedent, rangement, pull_requests(fusions), introduction)
+    if args.introduction_seule:
+        texte = rendre_introduction(introduction) if introduction else ""
+    else:
+        texte = rendre(args.tag, precedent, rangement, pull_requests(fusions), introduction)
     sys.stdout.buffer.write(texte.encode("utf-8"))
     return 0
 
