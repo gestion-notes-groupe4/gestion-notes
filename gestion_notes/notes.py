@@ -11,6 +11,8 @@ def moyenne(notes, coefficients=None):
         return round(sum(notes) / len(notes), 2)
     if len(coefficients) != len(notes):
         raise ValueError("Il faut un coefficient par note.")
+    if any(coef < 0 for coef in coefficients):
+        raise ValueError("Un coefficient ne peut pas être négatif.")
     total = sum(coefficients)
     if total == 0:
         raise ValueError("La somme des coefficients ne peut pas être nulle.")
