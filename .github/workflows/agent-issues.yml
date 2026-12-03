@@ -45,8 +45,11 @@ jobs:
       ISSUE_TITRE: ${{ github.event.issue.title }}
       ISSUE_CORPS: ${{ github.event.issue.body }}
       ISSUE_NUMERO: ${{ github.event.issue.number }}
-      SORTIE: ${{ runner.temp }}/agent
     steps:
+      # Le contexte runner n'existe pas dans l'env d'un job : on fixe SORTIE dans une étape.
+      - name: Choisir le dossier de travail
+        run: echo "SORTIE=$RUNNER_TEMP/agent" >> "$GITHUB_ENV"
+
       - name: Récupérer develop
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,8 +105,11 @@ jobs:
       GH_REPO: ${{ github.repository }}
       ISSUE_NUMERO: ${{ github.event.issue.number }}
       AUTEUR: ${{ github.event.issue.user.login }}
-      SORTIE: ${{ runner.temp }}/agent
     steps:
+      # Le contexte runner n'existe pas dans l'env d'un job : on fixe SORTIE dans une étape.
+      - name: Choisir le dossier de travail
+        run: echo "SORTIE=$RUNNER_TEMP/agent" >> "$GITHUB_ENV"
+
       - name: Récupérer develop (checkout neuf, aucun code du modèle n'est exécuté ici)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
