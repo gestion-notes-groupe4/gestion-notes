@@ -1,0 +1,94 @@
+name: Notes de release IA
+
+# Complète les notes d'une release déjà publiée, sans jamais la retarder :
+# 1. « rediger-introduction » (lecture seule) : le modèle local propose une introduction,
+#    vérifiée par le code ; elle est transmise en artefact, jamais exécutée.
+# 2. « completer-notes » (écriture) : place l'introduction acceptée en tête des notes
+#    publiées. N'exécute ni le code du dépôt ni le modèle : seulement gh.
+# Si ce workflow échoue, la release et le site restent publiés : rien n'est bloqué.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rediger-introduction:
+    name: Rédiger l'introduction (modèle local)
+    # Seulement après une release réussie, déclenchée par un tag de version.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      acceptee: ${{ steps.rediger.outputs.acceptee }}
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }} # le commit du tag publié
+
+      - name: Installer et démarrer le modèle local
+        uses: ./.github/actions/ollama
+
+      - name: Rédiger et vérifier l'introduction
+        id: rediger
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          python3 outils/notes_release.py --tag "$TAG" --introduction-seule > introduction.md
+          if [ -s introduction.md ]; then
+            echo "acceptee=oui" >> "$GITHUB_OUTPUT"
+            cat introduction.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Introduction rejetée ou modèle indisponible : notes inchangées." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Transmettre l'introduction
+        if: steps.rediger.outputs.acceptee == 'oui'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: introduction
+          path: introduction.md
+          retention-days: 7
+
+  completer-notes:
+    name: Placer l'introduction en tête des notes
+    needs: rediger-introduction
+    if: needs.rediger-introduction.outputs.acceptee == 'oui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # nécessaire pour modifier la release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Récupérer l'introduction
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: introduction
+          path: ${{ runner.temp }}/introduction
+
+      # « gh release edit --notes-file » remplace tout le corps : on relit le corps publié
+      # (nos notes + celles de GitHub) et on n'ajoute l'introduction que devant.
+      - name: Compléter les notes publiées
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > actuelles.md
+          if grep -q "^### Ce que change cette version pour l'utilisateur" actuelles.md; then
+            echo "Les notes ont déjà une introduction : rien à faire."
+            exit 0
+          fi
+          {
+            cat "$RUNNER_TEMP/introduction/introduction.md"
+            echo
+            cat actuelles.md
+          } > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
