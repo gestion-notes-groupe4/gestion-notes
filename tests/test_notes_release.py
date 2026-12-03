@@ -64,6 +64,10 @@ def test_rejette_une_version_inventee():
     assert "inventé" in probleme_introduction("Passage en 1.2 du format.", "v1.1.0")
 
 
+def test_rejette_un_texte_a_trous():
+    assert "trous" in probleme_introduction("La version X corrige le tri.", "v1.1.0")
+
+
 def test_accepte_la_version_du_tag():
     assert probleme_introduction("La version v1.1.0 ajoute le tri.", "v1.1.0") is None
 
@@ -81,6 +85,7 @@ def test_prompt_sans_maintenance_ni_tag():
     prompt = construire_prompt(classer(SUJETS))
     assert "ajoute l'option --tri" in prompt
     assert "licence MIT" not in prompt
+    assert "lien du site" not in prompt
     assert "v1." not in prompt
 
 
