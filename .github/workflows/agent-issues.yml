@@ -12,6 +12,11 @@ name: Agent d'issues
 #   checkout neuf, il vérifie le patch (un seul fichier attendu de gestion_notes/), l'applique,
 #   commit, pousse et ouvre la PR brouillon, puis pose l'étiquette et publie les commentaires.
 #
+# Incidents : les issues d'incident (étiquette « incident » ou titre commençant par
+# « Incident ») sont ignorées. Elles appellent un hotfix depuis main relu par un humain,
+# pas une proposition automatique vers develop. Seuls OWNER et MEMBER déclenchent l'agent
+# (pas COLLABORATOR : un collaborateur extérieur, l'enseignant par exemple, n'est pas visé).
+#
 # Attention : un workflow déclenché par « issues » ne s'exécute que depuis la branche par défaut
 # (main). Il n'est donc actif qu'après une release.
 on:
@@ -27,8 +32,10 @@ concurrency:
 jobs:
   analyser:
     name: Analyse et correctif d'essai (lecture seule)
-    # Issue ouverte par quelqu'un de l'équipe seulement : le texte de l'issue est donné au modèle.
-    if: contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+    if: >-
+      contains(fromJSON('["OWNER", "MEMBER"]'), github.event.issue.author_association) &&
+      !contains(github.event.issue.labels.*.name, 'incident') &&
+      !startsWith(github.event.issue.title, 'Incident')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
