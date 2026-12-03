@@ -1,0 +1,47 @@
+name: Ollama
+description: >
+  Installe Ollama dans le runner, le démarre et télécharge un modèle.
+  Le modèle tourne sur la machine de GitHub : aucune clé d'API, aucun service externe,
+  et c'est le même modèle que dans le hook prepare-commit-msg de nos postes.
+
+inputs:
+  modele:
+    description: Modèle à télécharger
+    default: qwen2.5-coder:1.5b
+  version:
+    description: Version d'Ollama (épinglée, comme les actions)
+    default: "0.40.17"
+  sha256:
+    description: Empreinte SHA-256 de l'archive ollama-linux-amd64.tar.zst de cette version
+    default: 1df9d6228bac5a22e420b242708c0d10e5b886db97bab99d446a41760f4e79af
+
+runs:
+  using: composite
+  steps:
+    - name: Installer Ollama (archive vérifiée par son empreinte)
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        archive="$RUNNER_TEMP/ollama.tar.zst"
+        curl -fsSL -o "$archive" \
+          "https://github.com/ollama/ollama/releases/download/v${VERSION}/ollama-linux-amd64.tar.zst"
+        echo "${SHA256}  ${archive}" | sha256sum -c -
+        mkdir -p "$RUNNER_TEMP/ollama"
+        zstd -dc "$archive" | tar -xf - -C "$RUNNER_TEMP/ollama"
+        rm "$archive"
+        binaire=$(find "$RUNNER_TEMP/ollama" -type f -name ollama | head -n 1)
+        echo "$(dirname "$binaire")" >> "$GITHUB_PATH"
+
+    - name: Démarrer Ollama et télécharger le modèle
+      shell: bash
+      env:
+        MODELE: ${{ inputs.modele }}
+      run: |
+        nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+        for _ in $(seq 30); do
+          curl -sf http://localhost:11434/api/version > /dev/null && break
+          sleep 1
+        done
+        ollama pull "$MODELE"
