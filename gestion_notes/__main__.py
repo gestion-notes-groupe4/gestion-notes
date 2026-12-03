@@ -5,7 +5,7 @@ import sys
 from .classement import classer
 from .export import exporter_csv, exporter_json
 from .lecture import lire_csv
-from .notes import mention
+from .notes import admis, mention
 from .stats import resumer_statistiques
 
 
@@ -26,7 +26,8 @@ def main(argv=None):
     lignes = classer(etudiants)
     affichage = sorted(lignes, key=lambda ligne: ligne[1]) if args.tri == "nom" else lignes
     for rang, nom, moy in affichage:
-        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {mention(moy)}")
+        verdict = "Admis" if admis(moy) else "Ajourné"
+        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {mention(moy)}  {verdict}")
 
     if lignes:
         moyennes = [moy for _, _, moy in lignes]
