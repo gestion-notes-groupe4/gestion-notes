@@ -135,6 +135,14 @@ def test_correctif_valide():
     assert correctif["contenu"].endswith("\n")
 
 
+def test_bloc_de_code_markdown_retire():
+    brut = {"fichier": "gestion_notes/notes.py",
+            "contenu": "```python\ndef admis(m):\n    return m > 9\n```"}
+    correctif, raison = valider_correctif(brut, SOURCES)
+    assert raison is None
+    assert correctif["contenu"] == "def admis(m):\n    return m > 9\n"
+
+
 @pytest.mark.parametrize("brut, morceau", [
     (None, "illisible"),
     ({"fichier": "tests/test_notes.py", "contenu": "x = 1"}, "absent du paquet"),

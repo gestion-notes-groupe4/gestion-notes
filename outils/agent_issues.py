@@ -237,6 +237,10 @@ def valider_correctif(brut, sources):
         return None, f"fichier « {fichier} » absent du paquet gestion_notes"
     if not isinstance(contenu, str) or not contenu.strip():
         return None, "contenu vide"
+    # Le modèle de 3 milliards de paramètres entoure souvent le code d'un bloc ```python.
+    bloc = re.fullmatch(r"\s*```[a-z]*\n(.*?)\n?```\s*", contenu, re.DOTALL)
+    if bloc:
+        contenu = bloc.group(1)
     if not contenu.endswith("\n"):
         contenu += "\n"
     if contenu == sources[fichier]:
