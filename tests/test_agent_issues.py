@@ -63,6 +63,11 @@ def test_consigne_correctif_reprend_l_analyse_et_les_tests():
     assert "=== tests/test_notes.py ===" in prompt
 
 
+def test_consigne_correctif_rappelle_le_refus_precedent():
+    _, prompt = consigne_correctif(TITRE, CORPS, None, SOURCES, {}, refus="il supprime admis")
+    assert prompt.endswith("refusée : il supprime admis\nCorrige-la.")
+
+
 # --- Vérification de l'analyse --------------------------------------------------------------
 
 def test_fichiers_inexistants_filtres():
@@ -131,6 +136,8 @@ def test_correctif_valide():
     ({"fichier": "gestion_notes/notes.py", "contenu": SOURCES["gestion_notes/notes.py"]},
      "identique"),
     ({"fichier": "gestion_notes/notes.py", "contenu": "def admis(m)\n"}, "ne compile pas"),
+    ({"fichier": "gestion_notes/notes.py", "contenu": "def seuil():\n    return 10\n"},
+     "supprime admis"),
 ])
 def test_correctif_refuse(brut, morceau):
     correctif, raison = valider_correctif(brut, SOURCES)
@@ -188,7 +195,7 @@ def test_commentaire_d_echec():
     correctif = {"fichier": "gestion_notes/notes.py"}
     texte = rendre_echec("les tests échouent", correctif, "$ pytest -> ÉCHEC (code 1)")
     assert texte.startswith(MARQUEUR)
-    assert "Raison : les tests échouent." in texte
+    assert "Raison (dernier des 2 essais au plus) : les tests échouent." in texte
     assert "rien n'a été poussé" in texte and "ÉCHEC" in texte
 
 

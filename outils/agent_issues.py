@@ -18,6 +18,7 @@ ISSUE_TITRE, ISSUE_CORPS et ISSUE_NUMERO, ou des options) :
   python outils/agent_issues.py corriger --sortie DOSSIER
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -34,6 +35,7 @@ DELAI_REPONSE = 400   # secondes : le runner n'a pas de carte graphique
 TEXTE_MAX = 4000      # caractères du corps de l'issue envoyés au modèle
 CHAMP_MAX = 1500      # longueur maximale d'un champ de texte renvoyé par le modèle
 DELAI_TESTS = 300     # secondes pour pytest ou ruff
+ESSAIS = 2            # propositions de correctif au plus (la 2e connaît le refus de la 1re)
 MARQUEUR = "<!-- agent-issues -->"
 PAQUET = "gestion_notes/"
 
@@ -117,15 +119,17 @@ def consigne_analyse(titre, corps, fichiers, sources):
     return systeme, prompt
 
 
-def consigne_correctif(titre, corps, analyse, sources, tests):
-    """(système, prompt) pour la proposition d'un correctif."""
+def consigne_correctif(titre, corps, analyse, sources, tests, refus=None):
+    """(système, prompt) pour la proposition d'un correctif.
+
+    refus : raison du rejet de la proposition précédente, rappelée au modèle."""
     systeme = (
         "Tu corriges un bug dans un petit projet Python, en français. "
         + AVERTISSEMENT_DONNEE + " "
         "Choisis UN SEUL fichier parmi ceux du paquet gestion_notes montrés ci-dessous et "
         "réponds en JSON : fichier (son chemin exact), contenu (le NOUVEAU contenu COMPLET du "
-        "fichier) et explication (deux phrases). Change le moins de lignes possible : les tests "
-        "existants doivent continuer à passer."
+        "fichier) et explication (deux phrases). Garde toutes les fonctions existantes et "
+        "change le moins de lignes possible : les tests existants doivent continuer à passer."
     )
     pistes = ""
     if analyse:
@@ -139,6 +143,8 @@ def consigne_correctif(titre, corps, analyse, sources, tests):
         "Code du paquet gestion_notes :\n" + citer_sources(sources) + "\n\n"
         "Tests existants :\n" + citer_sources(tests)
     )
+    if refus:
+        prompt += f"\n\nTa proposition précédente a été refusée : {refus}\nCorrige-la."
     return systeme, prompt
 
 
@@ -205,6 +211,14 @@ def valider_analyse(brut, fichiers):
             "piste": piste, "fichiers_ecartes": ecartes}
 
 
+def noms_definis(code):
+    """Noms des fonctions et classes définies au premier niveau d'un module."""
+    return {
+        noeud.name for noeud in ast.parse(code).body
+        if isinstance(noeud, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    }
+
+
 def valider_correctif(brut, sources):
     """(correctif, None) si la proposition est applicable, sinon (None, raison)."""
     if not isinstance(brut, dict):
@@ -223,6 +237,9 @@ def valider_correctif(brut, sources):
         compile(contenu, fichier, "exec")
     except SyntaxError as exc:
         return None, f"le code proposé ne compile pas ({exc.msg}, ligne {exc.lineno})"
+    disparus = sorted(noms_definis(sources[fichier]) - noms_definis(contenu))
+    if disparus:
+        return None, "le code proposé supprime " + ", ".join(disparus)
     explication = texte_propre(brut.get("explication")) or "Aucune explication fournie."
     return {"fichier": fichier, "contenu": contenu, "explication": explication}, None
 
@@ -317,7 +334,8 @@ def rendre_pr(numero, correctif, resultat_tests):
 
 def rendre_echec(raison, correctif=None, resultat_tests=""):
     """Commentaire publié sur l'issue quand aucun correctif n'est proposé."""
-    lignes = [MARQUEUR, "### Correctif automatique : non proposé", "", f"Raison : {raison}."]
+    lignes = [MARQUEUR, "### Correctif automatique : non proposé", "",
+              f"Raison (dernier des {ESSAIS} essais au plus) : {raison}."]
     if correctif:
         lignes += ["", f"Fichier modifié par l'IA : `{correctif['fichier']}` "
                        "(modification annulée, rien n'a été poussé)."]
@@ -382,31 +400,36 @@ def corriger(args):
     if os.path.exists(chemin_analyse):
         with open(chemin_analyse, encoding="utf-8") as f:
             analyse = json.load(f)
-    systeme, prompt = consigne_correctif(args.titre, args.corps, analyse, sources, tests)
+    correctif, raison, resultat, reussi, refus = None, "modèle non appelé", "", False, None
+    for essai in range(1, (0 if args.sans_ia else ESSAIS) + 1):
+        systeme, prompt = consigne_correctif(args.titre, args.corps, analyse, sources, tests,
+                                             refus=refus)
+        brut = interroger(systeme, prompt, SCHEMA_CORRECTIF, 1500)
+        if isinstance(brut, dict):
+            ecrire(args.sortie, f"proposition_{essai}.json",
+                   json.dumps(brut, ensure_ascii=False, indent=2))
+        correctif, raison = valider_correctif(brut, sources)
+        resultat = ""
+        if correctif is not None:
+            with open(correctif["fichier"], "w", encoding="utf-8", newline="\n") as f:
+                f.write(correctif["contenu"])
+            reussi, resultat = lancer_verifications()
+            if reussi:
+                break
+            with open(correctif["fichier"], "w", encoding="utf-8", newline="\n") as f:
+                f.write(sources[correctif["fichier"]])
+            raison = "les tests ou ruff échouent avec le correctif proposé"
+        refus = raison + "\n" + "\n".join(resultat.splitlines()[-8:])
+        print(f"essai {essai} : {raison}")
 
-    brut = None if args.sans_ia else interroger(systeme, prompt, SCHEMA_CORRECTIF, 1500)
-    correctif, raison = valider_correctif(brut, sources)
-    if correctif is None:
+    if not reussi:
         ecrire(args.sortie, "statut.txt", "echec")
-        ecrire(args.sortie, "echec.md", rendre_echec(raison))
-        print(f"statut=echec ({raison})")
+        ecrire(args.sortie, "echec.md", rendre_echec(raison, correctif, resultat))
+        print("statut=echec")
         return 0
 
     message = message_commit(correctif["fichier"], args.numero, correctif["explication"])
-    with open(correctif["fichier"], "w", encoding="utf-8", newline="\n") as f:
-        f.write(correctif["contenu"])
-    succes, resultat = lancer_verifications()
     ecrire(args.sortie, "resultat_tests.txt", resultat)
-    if not succes:
-        with open(correctif["fichier"], "w", encoding="utf-8", newline="\n") as f:
-            f.write(sources[correctif["fichier"]])
-        ecrire(args.sortie, "statut.txt", "echec")
-        ecrire(args.sortie, "echec.md",
-               rendre_echec("les tests ou ruff échouent avec le correctif proposé",
-                            correctif, resultat))
-        print("statut=echec (tests)")
-        return 0
-
     ecrire(args.sortie, "statut.txt", "ok")
     ecrire(args.sortie, "fichier.txt", correctif["fichier"])
     ecrire(args.sortie, "message.txt", message)
