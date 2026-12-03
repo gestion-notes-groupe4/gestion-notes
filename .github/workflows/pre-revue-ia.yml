@@ -1,0 +1,63 @@
+name: Pré-revue IA
+
+# Le modèle tourne dans le runner grâce à Ollama : pas de clé d'API, pas de service externe.
+# Événement pull_request (et non pull_request_target) : pour une PR venant d'un fork,
+# le jeton est en lecture seule et aucun secret n'est exposé.
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pre-revue-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pre-revue:
+    name: Pré-revue IA
+    if: github.actor != 'dependabot[bot]' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Récupérer le diff, le titre et la description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CORPS: ${{ github.event.pull_request.body }}
+        run: |
+          gh pr diff "$PR_NUMBER" > diff.txt
+          printf '%s' "$CORPS" > corps.txt
+
+      - name: Installer et démarrer le modèle local
+        uses: ./.github/actions/ollama
+
+      - name: Rédiger la pré-revue
+        env:
+          TITRE: ${{ github.event.pull_request.title }}
+        run: python3 outils/pre_revue.py --diff diff.txt --titre "$TITRE" --corps corps.txt > avis.md
+
+      - name: Publier ou mettre à jour le commentaire
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]")
+                      | select(.body | startswith("<!-- pre-revue-ia -->")) | .id' | tail -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@avis.md > /dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body-file avis.md
+          fi
