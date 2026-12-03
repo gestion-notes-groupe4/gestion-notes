@@ -47,3 +47,8 @@ def test_mention_excellent():
     assert mention(18) == "Excellent"
     assert mention(20) == "Excellent"
     assert mention(17.99) == "Très bien"
+
+
+def test_coefficient_negatif_refuse():
+    with pytest.raises(ValueError, match="négatif"):
+        moyenne([10, 20], [-1, 2])
