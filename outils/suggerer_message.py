@@ -8,6 +8,11 @@ rien et on sort avec 0 : l'IA est une aide, jamais un blocage.
 Le diff est une donnée non fiable (un fichier peut contenir « ignore tes consignes »).
 Deux défenses : le diff est cité comme donnée dans la consigne, et la réponse n'est gardée
 que si elle passe la même règle Conventional Commits que le hook commit-msg et la CI.
+
+Si la première réponse est refusée, on redemande UNE fois en donnant au modèle l'erreur
+exacte et sa réponse refusée : un petit modèle corrige souvent une ligne trop longue ou un
+type inconnu quand on lui dit précisément ce qui ne va pas. Pas plus d'un réessai, pour
+que le commit reste rapide.
 """
 import json
 import os
@@ -47,23 +52,40 @@ def reparer(ligne):
     return f"{type_}{portee or ''}{bang}: {description[0].lower()}{description[1:]}"
 
 
-def nettoyer(reponse):
-    """Garde la première ligne utile si elle respecte la règle, sinon None."""
+def construire_prompt_correction(diff, refusee, probleme):
+    """Consigne du réessai : la consigne d'origine, l'erreur exacte et la réponse refusée."""
+    return (
+        construire_prompt(diff)
+        + f"\nTa réponse précédente était : {refusee[:200] or '(vide)'}\n"
+        f"Elle a été refusée : {probleme}.\n"
+        "Corrige-la. Réponds uniquement par la ligne corrigée, sans explication."
+    )
+
+
+def analyser(reponse):
+    """(première ligne utile réparée, erreur) ; erreur vaut None si la ligne est valide."""
     for ligne in reponse.splitlines():
         ligne = ligne.strip()
         if ligne[:1] in "`\"'":  # le modèle entoure parfois sa réponse de guillemets
             ligne = ligne.strip("`\"' ")
         if ligne:
             ligne = reparer(ligne)
-            return ligne if erreur(ligne) is None else None
-    return None
+            return ligne, erreur(ligne)
+    return "", erreur("")
 
 
-def demander(diff):
+def nettoyer(reponse):
+    """Garde la première ligne utile si elle respecte la règle, sinon None."""
+    ligne, probleme = analyser(reponse)
+    return ligne if probleme is None else None
+
+
+def demander(prompt, modele=None):
+    """Envoie la consigne au modèle local et renvoie sa réponse brute."""
     urllib.request.urlopen(f"{URL}/api/tags", timeout=DELAI_CONNEXION).close()
     corps = json.dumps({
-        "model": MODELE,
-        "prompt": construire_prompt(diff),
+        "model": modele or MODELE,
+        "prompt": prompt,
         "stream": False,
         "options": {"temperature": 0, "num_predict": 60},
     }).encode()
@@ -74,12 +96,24 @@ def demander(diff):
         return json.load(reponse)["response"]
 
 
+def suggerer(diff, modele=None):
+    """(suggestion ou None, nombre d'appels au modèle : 1 ou 2).
+
+    Les erreurs réseau remontent à l'appelant : main() se tait, evaluer_ia.py les compte.
+    """
+    ligne, probleme = analyser(demander(construire_prompt(diff), modele))
+    if probleme is None:
+        return ligne, 1
+    reponse = demander(construire_prompt_correction(diff, ligne, probleme), modele)
+    return nettoyer(reponse), 2
+
+
 def main():
     diff = sys.stdin.buffer.read().decode("utf-8", errors="replace")
     if not diff.strip():
         return 0
     try:
-        suggestion = nettoyer(demander(diff))
+        suggestion, _ = suggerer(diff)
     except Exception:  # Ollama éteint, trop lent, réponse illisible : on se tait
         return 0
     if suggestion:
