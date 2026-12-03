@@ -1,17 +1,21 @@
 name: Release
 
+# Un seul job, rapide (une quinzaine de secondes) : paquet + notes classées par le code,
+# sans modèle. L'introduction rédigée par le modèle local est ajoutée ensuite par le
+# workflow séparé « Notes de release IA », déclenché à la fin de celui-ci : le site
+# (pages.yml, déclenché lui aussi par la fin de Release) n'attend donc pas le modèle.
 on:
   push:
     tags:
       - "v*"
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  release:
+  publier:
     name: Construire et publier la release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write # nécessaire pour créer la release
     steps:
@@ -19,6 +23,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # historique complet et tags : il faut le tag précédent
 
       - name: Installer Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -30,8 +35,18 @@ jobs:
           python -m pip install --upgrade build
           python -m build
 
+      - name: Classer les changements (sans modèle)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python outils/notes_release.py --tag "$TAG" --sans-ia > notes.md
+
+      # --notes-file et --generate-notes se combinent : gh envoie notre texte et
+      # generate_release_notes=true, et l'API place ses notes générées
+      # (PR avec titres et auteurs, lien « Full Changelog ») après le nôtre.
       - name: Publier la release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+        run: >-
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG"
+          --notes-file notes.md --generate-notes --verify-tag
