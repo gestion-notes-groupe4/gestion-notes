@@ -209,6 +209,7 @@ def test_description_de_pr():
     assert "relecture humaine obligatoire" in texte
     assert "ne fusionne jamais" in texte
     assert "pytest -> OK" in texte
+    assert "passez la PR en Ready for review pour lancer la CI" in texte
 
 
 def test_commentaire_d_echec():

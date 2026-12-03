@@ -354,8 +354,8 @@ def rendre_pr(numero, correctif, resultat_tests):
         "- [x] Usage d'une IA : oui, correctif entièrement rédigé par un modèle local\n\n"
         "<details><summary>Résultat des tests dans le runner</summary>\n\n"
         f"```\n{resultat_tests}\n```\n\n</details>\n\n"
-        "_Limite : une PR créée avec le GITHUB_TOKEN ne déclenche pas la CI. Pour la lancer, "
-        "un membre ferme puis rouvre la PR (ou pousse un commit de relecture)._\n"
+        "**Une PR créée par le workflow ne déclenche pas la CI : passez la PR en Ready for "
+        "review pour lancer la CI.**\n"
     )
 
 
