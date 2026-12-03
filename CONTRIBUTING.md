@@ -28,6 +28,17 @@ Un commit = une modification logique.
 - Contenir « Closes #<issue> »
 - Signaler tout usage d'une IA dans la description
 
+## Conflits de fusion
+
+- Afficher la version de base dans les conflits (une fois) : git config merge.conflictStyle zdiff3
+- Assistant local (Ollama) pendant un merge ou un rebase en conflit :
+  python outils/resoudre_conflit.py
+  Il propose une résolution par zone (o/n), écrit le fichier puis lance pytest.
+  Il ne fait jamais git add ni git commit : relire le diff, puis committer soi-même.
+- Sur une PR : workflow « Résolution de conflits (IA) » (onglet Actions) ou commentaire
+  /resoudre d'un membre. Au mieux, il ouvre une PR en brouillon vers la branche de la PR :
+  relecture humaine obligatoire. Les tests n'attrapent pas tous les conflits sémantiques.
+
 ## Revue
 
 - Toute pull request est relue par un autre membre que son auteur.
