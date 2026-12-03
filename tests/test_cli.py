@@ -10,3 +10,9 @@ def test_chaque_ligne_finit_par_admis_ou_ajourne(capsys):
     assert lignes_etudiants
     for ligne in lignes_etudiants:
         assert ligne.endswith(("Admis", "Ajourné"))
+
+
+def test_ajourne_n_est_pas_affiche_deux_fois(capsys):
+    main(["donnees/exemple.csv"])
+    for ligne in capsys.readouterr().out.splitlines():
+        assert ligne.count("Ajourné") <= 1, ligne

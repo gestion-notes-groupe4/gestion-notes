@@ -27,7 +27,8 @@ def main(argv=None):
     affichage = sorted(lignes, key=lambda ligne: ligne[1]) if args.tri == "nom" else lignes
     for rang, nom, moy in affichage:
         verdict = "Admis" if admis(moy) else "Ajourné"
-        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {mention(moy)}  {verdict}")
+        appreciation = mention(moy) if admis(moy) else "—"
+        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {appreciation}  {verdict}")
 
     if lignes:
         moyennes = [moy for _, _, moy in lignes]
