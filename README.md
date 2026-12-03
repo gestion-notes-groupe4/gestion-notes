@@ -76,7 +76,7 @@ ruff check .
 | `tests/` | les tests pytest |
 | `donnees/` | un fichier de notes d'exemple |
 | `site/` | le modèle de la page GitHub Pages du projet |
-| `outils/` | vérification des messages de commit, génération du site, outils d'initialisation |
+| `outils/` | vérification des messages de commit, radar de conflits entre PR, génération du site, outils d'initialisation |
 | `.githooks/` | les hooks Git partagés par l'équipe |
 | `.github/` | les workflows GitHub Actions et les modèles d'issue et de pull request |
 
