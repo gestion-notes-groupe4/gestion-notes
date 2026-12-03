@@ -3,6 +3,9 @@ name: CI
 on:
   pull_request:
     branches: [develop, main]
+    # ready_for_review : une PR brouillon créée par un workflow (GITHUB_TOKEN) ne déclenche pas
+    # la CI ; quand un membre la passe en « Ready for review », la CI tourne enfin.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
