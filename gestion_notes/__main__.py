@@ -28,7 +28,7 @@ def main(argv=None):
     for rang, nom, moy in affichage:
         verdict = "Admis" if admis(moy) else "Ajourné"
         appreciation = mention(moy) if admis(moy) else "—"
-        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {appreciation}  {verdict}")
+        print(f"{rang:>3}  {nom:<12} {moy:6.2f}  {appreciation:<10}  {verdict}")
 
     if lignes:
         moyennes = [moy for _, _, moy in lignes]
