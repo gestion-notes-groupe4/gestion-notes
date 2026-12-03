@@ -93,6 +93,14 @@ def lire_sources(fichiers, racine=".", filtre=None):
     return sources
 
 
+def importe_le_paquet(code):
+    """Vrai si un fichier de test importe le paquet gestion_notes.
+
+    Les tests des outils (dont ceux de cet agent) sont exclus : le modèle recopiait leurs
+    exemples de correctifs au lieu de corriger le vrai code."""
+    return re.search(r"^\s*(from|import) gestion_notes\b", code, re.MULTILINE) is not None
+
+
 def citer_issue(titre, corps):
     corps = (corps or "").strip()[:TEXTE_MAX]
     return f"<issue>\nTitre : {titre.strip()}\n\n{corps}\n</issue>"
@@ -394,7 +402,7 @@ def corriger(args):
     fichiers = fichiers_du_depot()
     sources = lire_sources(fichiers, filtre=lambda c: c.startswith(PAQUET))
     tests = {c: t for c, t in lire_sources(fichiers, filtre=lambda c: c.startswith("tests/"))
-             .items() if "gestion_notes" in t}
+             .items() if importe_le_paquet(t)}
     analyse = None
     chemin_analyse = os.path.join(args.sortie, "analyse.json")
     if os.path.exists(chemin_analyse):

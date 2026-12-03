@@ -11,6 +11,7 @@ from agent_issues import (  # noqa: E402
     consigne_analyse,
     consigne_correctif,
     etiquette,
+    importe_le_paquet,
     main,
     mentions_inconnues,
     message_commit,
@@ -66,6 +67,12 @@ def test_consigne_correctif_reprend_l_analyse_et_les_tests():
 def test_consigne_correctif_rappelle_le_refus_precedent():
     _, prompt = consigne_correctif(TITRE, CORPS, None, SOURCES, {}, refus="il supprime admis")
     assert prompt.endswith("refusée : il supprime admis\nCorrige-la.")
+
+
+def test_seuls_les_tests_du_paquet_sont_donnes_au_modele():
+    assert importe_le_paquet("from gestion_notes.notes import admis\n")
+    assert importe_le_paquet("import gestion_notes\n")
+    assert not importe_le_paquet('FICHIERS = ["gestion_notes/notes.py"]\n')
 
 
 # --- Vérification de l'analyse --------------------------------------------------------------
