@@ -1,0 +1,117 @@
+name: Agent d'issues
+
+# À l'ouverture d'une issue par un membre de l'équipe, un modèle local (Ollama, dans le runner)
+# l'analyse : étiquette + commentaire « à vérifier ». Pour un bug, il propose un correctif,
+# poussé UNIQUEMENT si pytest et ruff passent, sous forme de PR en brouillon vers develop.
+# L'IA ne fusionne jamais : un humain relit et décide.
+# Attention : un workflow déclenché par « issues » ne s'exécute que depuis la branche par défaut
+# (main). Il n'est donc actif qu'après une release.
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+concurrency:
+  group: agent-issues-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    name: Analyse et correctif proposé
+    # Issue ouverte par quelqu'un de l'équipe seulement : le texte de l'issue est donné au modèle.
+    if: contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      # Titre et corps : données non fiables, transmises par l'environnement, jamais interpolées.
+      ISSUE_TITRE: ${{ github.event.issue.title }}
+      ISSUE_CORPS: ${{ github.event.issue.body }}
+      ISSUE_NUMERO: ${{ github.event.issue.number }}
+      SORTIE: ${{ runner.temp }}/agent
+    steps:
+      - name: Récupérer develop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+
+      - name: Installer Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Installer le projet et ses outils
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Installer et démarrer le modèle local
+        uses: ./.github/actions/ollama
+
+      - name: Analyser l'issue
+        run: python outils/agent_issues.py analyser --sortie "$SORTIE"
+
+      - name: Poser l'étiquette et publier l'analyse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          etiquette=$(cat "$SORTIE/etiquette.txt")
+          if [ -n "$etiquette" ]; then
+            gh issue edit "$ISSUE_NUMERO" --add-label "$etiquette" || echo "Étiquette non posée"
+          fi
+          gh issue comment "$ISSUE_NUMERO" --body-file "$SORTIE/commentaire.md"
+
+      - name: Proposer un correctif (bug seulement, pytest et ruff lancés ici)
+        id: correctif
+        run: |
+          if [ "$(cat "$SORTIE/type.txt")" != "bug" ]; then
+            echo "statut=aucun" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python outils/agent_issues.py corriger --sortie "$SORTIE"
+          echo "statut=$(cat "$SORTIE/statut.txt")" >> "$GITHUB_OUTPUT"
+
+      - name: Signaler l'échec du correctif
+        if: steps.correctif.outputs.statut == 'echec'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh issue comment "$ISSUE_NUMERO" --body-file "$SORTIE/echec.md"
+
+      - name: Pousser une branche et ouvrir une PR en brouillon
+        if: steps.correctif.outputs.statut == 'ok'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTEUR: ${{ github.event.issue.user.login }}
+        run: |
+          branche="ia/issue-$ISSUE_NUMERO"
+          fichier=$(cat "$SORTIE/fichier.txt")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          # Seul le fichier vérifié par le code doit avoir changé, sinon on ne pousse rien.
+          if [ "$(git diff --name-only)" != "$fichier" ]; then
+            echo "::error::Fichiers modifiés inattendus : $(git diff --name-only | tr '\n' ' ')"
+            exit 1
+          fi
+          python outils/verifier_message.py "$SORTIE/message.txt"
+          git switch -c "$branche"
+          git add -- "$fichier"
+          # Aucun hook ni moniteur de fichiers exécuté pendant le commit.
+          git -c core.hooksPath=/dev/null -c core.fsmonitor=false commit -F "$SORTIE/message.txt"
+          entete=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $entete" \
+            push origin "HEAD:refs/heads/$branche"
+          url=$(gh pr create --draft --base develop --head "$branche" \
+            --title "$(cat "$SORTIE/titre_pr.txt")" --body-file "$SORTIE/pr.md")
+          # Demande de relecture à l'auteur de l'issue (membre de l'équipe) : GitHub lui écrit.
+          gh pr edit "$url" --add-reviewer "$AUTEUR" || echo "Relecteur non ajouté"
+          gh issue comment "$ISSUE_NUMERO" --body "<!-- agent-issues -->
+          Correctif proposé en brouillon : $url (tests et ruff passés dans le runner).
+          Relecture humaine obligatoire : l'IA ne fusionne jamais."
