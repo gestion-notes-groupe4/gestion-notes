@@ -2,8 +2,16 @@ name: Agent d'issues
 
 # À l'ouverture d'une issue par un membre de l'équipe, un modèle local (Ollama, dans le runner)
 # l'analyse : étiquette + commentaire « à vérifier ». Pour un bug, il propose un correctif,
-# poussé UNIQUEMENT si pytest et ruff passent, sous forme de PR en brouillon vers develop.
+# publié UNIQUEMENT si pytest et ruff passent, sous forme de PR en brouillon vers develop.
 # L'IA ne fusionne jamais : un humain relit et décide.
+#
+# Deux jobs (même modèle que la résolution de conflits) :
+# - « analyser » exécute le modèle et les tests sur le code qu'il propose, avec un jeton en
+#   LECTURE SEULE ; il ne produit que des fichiers texte et un patch, transmis en artefact ;
+# - « publier » a les droits d'écriture mais n'exécute aucun code venant du modèle : sur un
+#   checkout neuf, il vérifie le patch (un seul fichier attendu de gestion_notes/), l'applique,
+#   commit, pousse et ouvre la PR brouillon, puis pose l'étiquette et publie les commentaires.
+#
 # Attention : un workflow déclenché par « issues » ne s'exécute que depuis la branche par défaut
 # (main). Il n'est donc actif qu'après une release.
 on:
@@ -17,16 +25,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  agent:
-    name: Analyse et correctif proposé
+  analyser:
+    name: Analyse et correctif d'essai (lecture seule)
     # Issue ouverte par quelqu'un de l'équipe seulement : le texte de l'issue est donné au modèle.
     if: contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
     env:
       # Titre et corps : données non fiables, transmises par l'environnement, jamais interpolées.
       ISSUE_TITRE: ${{ github.event.issue.title }}
@@ -56,62 +62,108 @@ jobs:
       - name: Analyser l'issue
         run: python outils/agent_issues.py analyser --sortie "$SORTIE"
 
-      - name: Poser l'étiquette et publier l'analyse
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          etiquette=$(cat "$SORTIE/etiquette.txt")
-          if [ -n "$etiquette" ]; then
-            gh issue edit "$ISSUE_NUMERO" --add-label "$etiquette" || echo "Étiquette non posée"
-          fi
-          gh issue comment "$ISSUE_NUMERO" --body-file "$SORTIE/commentaire.md"
-
       - name: Proposer un correctif (bug seulement, pytest et ruff lancés ici)
-        id: correctif
         run: |
           if [ "$(cat "$SORTIE/type.txt")" != "bug" ]; then
-            echo "statut=aucun" >> "$GITHUB_OUTPUT"
+            echo "aucun" > "$SORTIE/statut.txt"
             exit 0
           fi
           python outils/agent_issues.py corriger --sortie "$SORTIE"
-          echo "statut=$(cat "$SORTIE/statut.txt")" >> "$GITHUB_OUTPUT"
+          if [ "$(cat "$SORTIE/statut.txt")" = "ok" ]; then
+            git diff -- "$(cat "$SORTIE/fichier.txt")" > "$SORTIE/correctif.patch"
+          fi
+
+      - name: Transmettre les résultats (texte et patch, rien d'exécutable)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-issues
+          path: ${{ runner.temp }}/agent
+          if-no-files-found: error
+          retention-days: 7
+
+  publier:
+    name: Étiquette, commentaires et PR brouillon
+    needs: analyser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE_NUMERO: ${{ github.event.issue.number }}
+      AUTEUR: ${{ github.event.issue.user.login }}
+      SORTIE: ${{ runner.temp }}/agent
+    steps:
+      - name: Récupérer develop (checkout neuf, aucun code du modèle n'est exécuté ici)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - name: Récupérer les résultats de l'analyse
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-issues
+          path: ${{ runner.temp }}/agent
+
+      - name: Poser l'étiquette et publier l'analyse
+        run: |
+          # Liste fermée : seule une étiquette existante attendue est posée.
+          etiquette=$(cat "$SORTIE/etiquette.txt" 2>/dev/null || true)
+          case "$etiquette" in
+            bug|feature|docs|question)
+              gh issue edit "$ISSUE_NUMERO" --add-label "$etiquette" || echo "Étiquette non posée" ;;
+          esac
+          gh issue comment "$ISSUE_NUMERO" --body-file "$SORTIE/commentaire.md"
 
       - name: Signaler l'échec du correctif
-        if: steps.correctif.outputs.statut == 'echec'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh issue comment "$ISSUE_NUMERO" --body-file "$SORTIE/echec.md"
-
-      - name: Pousser une branche et ouvrir une PR en brouillon
-        if: steps.correctif.outputs.statut == 'ok'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          AUTEUR: ${{ github.event.issue.user.login }}
         run: |
-          branche="ia/issue-$ISSUE_NUMERO"
+          if [ "$(cat "$SORTIE/statut.txt")" = "echec" ]; then
+            gh issue comment "$ISSUE_NUMERO" --body-file "$SORTIE/echec.md"
+          fi
+
+      - name: Vérifier et appliquer le patch, ouvrir une PR en brouillon
+        run: |
+          [ "$(cat "$SORTIE/statut.txt")" = "ok" ] || exit 0
+          patch="$SORTIE/correctif.patch"
           fichier=$(cat "$SORTIE/fichier.txt")
-          git config user.name "github-actions[bot]"
-          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          # Seul le fichier vérifié par le code doit avoir changé, sinon on ne pousse rien.
-          if [ "$(git diff --name-only)" != "$fichier" ]; then
-            echo "::error::Fichiers modifiés inattendus : $(git diff --name-only | tr '\n' ' ')"
+          # Un seul fichier Python existant de gestion_notes/, et le patch ne touche que lui.
+          if ! printf '%s' "$fichier" | grep -Eqx 'gestion_notes/[a-z_]+\.py' \
+             || [ ! -f "$fichier" ]; then
+            echo "::error::Fichier inattendu : $fichier"
             exit 1
           fi
-          python outils/verifier_message.py "$SORTIE/message.txt"
+          if [ "$(git apply --numstat "$patch" | cut -f3)" != "$fichier" ]; then
+            echo "::error::Le patch touche d'autres fichiers que $fichier"
+            exit 1
+          fi
+          # Ni changement de mode, ni lien symbolique, ni renommage, ni binaire : du texte seulement.
+          if grep -Eq '^(old mode|new mode|new file|deleted file|rename |copy |similarity|Binary)' \
+             "$patch"; then
+            echo "::error::Le patch contient autre chose qu'une modification de texte"
+            exit 1
+          fi
+          git apply --check "$patch"
+          python3 outils/verifier_message.py "$SORTIE/message.txt"
+          branche="ia/issue-$ISSUE_NUMERO"
+          if git ls-remote --exit-code origin "refs/heads/$branche" > /dev/null; then
+            echo "::error::La branche $branche existe déjà"
+            exit 1
+          fi
+          git apply "$patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branche"
           git add -- "$fichier"
-          # Aucun hook ni moniteur de fichiers exécuté pendant le commit.
-          git -c core.hooksPath=/dev/null -c core.fsmonitor=false commit -F "$SORTIE/message.txt"
-          entete=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $entete" \
-            push origin "HEAD:refs/heads/$branche"
+          git -c core.hooksPath=/dev/null commit -F "$SORTIE/message.txt"
+          git push origin "HEAD:refs/heads/$branche"
           url=$(gh pr create --draft --base develop --head "$branche" \
             --title "$(cat "$SORTIE/titre_pr.txt")" --body-file "$SORTIE/pr.md")
           # Demande de relecture à l'auteur de l'issue (membre de l'équipe) : GitHub lui écrit.
           gh pr edit "$url" --add-reviewer "$AUTEUR" || echo "Relecteur non ajouté"
           gh issue comment "$ISSUE_NUMERO" --body "<!-- agent-issues -->
           Correctif proposé en brouillon : $url (tests et ruff passés dans le runner).
+          Passez la PR en Ready for review pour lancer la CI.
           Relecture humaine obligatoire : l'IA ne fusionne jamais."
