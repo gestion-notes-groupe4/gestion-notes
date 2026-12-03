@@ -1,0 +1,100 @@
+name: Radar de conflits
+
+# Signale les autres PR ouvertes qui modifient les mêmes lignes que celle-ci.
+# Événement pull_request (et non pull_request_target) : pour une PR venant d'un fork,
+# le jeton est en lecture seule et aucun secret n'est exposé.
+# Le code des autres PR n'est jamais exécuté : on ne lit que leurs diffs, récupérés avec gh.
+# Titres et descriptions ne passent jamais par ${{ }} dans un script.
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: radar-conflits-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  radar:
+    name: Radar de conflits
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Récupérer les diffs des PR ouvertes vers la même branche
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          mkdir -p autres
+          gh pr diff "$PR_NUMBER" > cette.diff
+          gh pr list --state open --base "$BASE" --limit 50 \
+            --json number,title,baseRefName --jq '.[].number' > numeros.txt
+          while read -r n; do
+            if [ "$n" != "$PR_NUMBER" ]; then
+              gh pr diff "$n" > "autres/$n.diff" || echo "::warning::diff de #$n illisible"
+            fi
+          done < numeros.txt
+          echo "PR comparées : $(grep -vc "^$PR_NUMBER\$" numeros.txt || true)"
+
+      - name: Demander à GitHub si la PR est déjà en conflit
+        id: etat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # GitHub calcule la fusionnabilité en arrière-plan : UNKNOWN au début, on réessaie.
+          for essai in 1 2 3 4; do
+            etat=$(gh pr view "$PR_NUMBER" --json mergeable --jq .mergeable || echo UNKNOWN)
+            [ "$etat" != "UNKNOWN" ] && break
+            sleep 5
+          done
+          echo "GitHub : $etat"
+          echo "mergeable=$etat" >> "$GITHUB_OUTPUT"
+
+      - name: Chercher les chevauchements
+        id: radar
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          MERGEABLE: ${{ steps.etat.outputs.mergeable }}
+        run: |
+          options=()
+          [ "$MERGEABLE" = "CONFLICTING" ] && options+=(--conflictuel)
+          resultat=$(python3 outils/radar_conflits.py --pr "$PR_NUMBER" --diff cette.diff \
+            --autres autres --base "$BASE" "${options[@]}" --sortie avis.md)
+          echo "Résultat : $resultat"
+          echo "resultat=$resultat" >> "$GITHUB_OUTPUT"
+          cat avis.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publier ou mettre à jour le commentaire
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RESULTAT: ${{ steps.radar.outputs.resultat }}
+        run: |
+          id=$(gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]")
+                      | select(.body | startswith("<!-- radar-conflits -->")) | .id' | tail -n 1)
+          if [ -n "$id" ]; then
+            # Un commentaire existe : on le met à jour, alerte ou « plus de chevauchement ».
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@avis.md > /dev/null
+          elif [ "$RESULTAT" = "alerte" ]; then
+            gh pr comment "$PR_NUMBER" --body-file avis.md
+          else
+            echo "Aucun chevauchement : pas de commentaire."
+          fi
