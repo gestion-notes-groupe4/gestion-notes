@@ -252,6 +252,9 @@ def valider_correctif(brut, sources):
     disparus = sorted(noms_definis(sources[fichier]) - noms_definis(contenu))
     if disparus:
         return None, "le code proposé supprime " + ", ".join(disparus)
+    # Seuls des espaces ou des commentaires changent : les tests passeraient sans rien corriger.
+    if ast.dump(ast.parse(contenu)) == ast.dump(ast.parse(sources[fichier])):
+        return None, "le code proposé ne change que la mise en forme, rien n'est corrigé"
     explication = texte_propre(brut.get("explication")) or "Aucune explication fournie."
     return {"fichier": fichier, "contenu": contenu, "explication": explication}, None
 

@@ -153,6 +153,8 @@ def test_bloc_de_code_markdown_retire():
     ({"fichier": "gestion_notes/notes.py", "contenu": "def admis(m)\n"}, "ne compile pas"),
     ({"fichier": "gestion_notes/notes.py", "contenu": "def seuil():\n    return 10\n"},
      "supprime admis"),
+    ({"fichier": "gestion_notes/notes.py",
+      "contenu": "# commentaire\ndef admis(m):\n\n    return m >= 10\n"}, "mise en forme"),
 ])
 def test_correctif_refuse(brut, morceau):
     correctif, raison = valider_correctif(brut, SOURCES)
