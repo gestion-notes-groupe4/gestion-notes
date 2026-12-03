@@ -227,6 +227,18 @@ def noms_definis(code):
     }
 
 
+def arbre_sans_docstrings(code):
+    """Arbre syntaxique du code, sans commentaires ni docstrings, pour comparer deux versions."""
+    arbre = ast.parse(code)
+    for noeud in ast.walk(arbre):
+        corps = getattr(noeud, "body", None)
+        if (isinstance(corps, list) and corps and isinstance(corps[0], ast.Expr)
+                and isinstance(corps[0].value, ast.Constant)
+                and isinstance(corps[0].value.value, str)):
+            noeud.body = corps[1:] or [ast.Pass()]
+    return ast.dump(arbre)
+
+
 def valider_correctif(brut, sources):
     """(correctif, None) si la proposition est applicable, sinon (None, raison)."""
     if not isinstance(brut, dict):
@@ -253,7 +265,7 @@ def valider_correctif(brut, sources):
     if disparus:
         return None, "le code proposé supprime " + ", ".join(disparus)
     # Seuls des espaces ou des commentaires changent : les tests passeraient sans rien corriger.
-    if ast.dump(ast.parse(contenu)) == ast.dump(ast.parse(sources[fichier])):
+    if arbre_sans_docstrings(contenu) == arbre_sans_docstrings(sources[fichier]):
         return None, "le code proposé ne change que la mise en forme, rien n'est corrigé"
     explication = texte_propre(brut.get("explication")) or "Aucune explication fournie."
     return {"fichier": fichier, "contenu": contenu, "explication": explication}, None
