@@ -93,3 +93,9 @@ def test_main_sans_ia(tmp_path, capsysbinary):
     fichier.write_text(DIFF_TESTE, encoding="utf-8")
     assert main(["--diff", str(fichier), "--titre", TITRE, "--sans-ia"]) == 0
     assert "Pré-revue automatique" in capsysbinary.readouterr().out.decode("utf-8")
+
+
+def test_debogage_dans_un_test_n_est_pas_signale():
+    diff = "diff --git a/tests/test_x.py b/tests/test_x.py\n+    breakpoint()\n"
+    textes = " ".join(t for _, t in constats(diff, TITRE, CORPS))
+    assert "débogage" not in textes
