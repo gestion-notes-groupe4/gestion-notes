@@ -19,6 +19,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # historique complet et tags : il faut le tag précédent
 
       - name: Installer Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -30,8 +31,33 @@ jobs:
           python -m pip install --upgrade build
           python -m build
 
+      # L'IA ne doit jamais empêcher une release : si Ollama ne s'installe pas,
+      # l'étape échoue sans arrêter le job et les notes sont rédigées sans introduction.
+      - name: Installer et démarrer le modèle local
+        id: ollama
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ollama
+
+      - name: Rédiger les notes de release
+        env:
+          TAG: ${{ github.ref_name }}
+          OLLAMA_OK: ${{ steps.ollama.outcome == 'success' }}
+        run: |
+          if [ "$OLLAMA_OK" = "true" ] && python3 outils/notes_release.py --tag "$TAG" > notes.md; then
+            echo "Notes rédigées avec le modèle local (introduction vérifiée par le code)."
+          else
+            python3 outils/notes_release.py --tag "$TAG" --sans-ia > notes.md
+          fi
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      # --notes-file et --generate-notes se combinent : gh envoie notre texte et
+      # generate_release_notes=true, et l'API place ses notes générées
+      # (PR avec titres et auteurs, lien « Full Changelog ») après le nôtre.
       - name: Publier la release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+        run: >-
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG"
+          --notes-file notes.md --generate-notes --verify-tag
